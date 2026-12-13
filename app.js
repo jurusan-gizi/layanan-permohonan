@@ -131,8 +131,9 @@
           <label for="adm-${esc(f.id)}">${esc(f.label)}${f.wajib ? '<span class="wajib">*</span>' : ''}</label>
           <input id="adm-${esc(f.id)}" ${f.tipe === 'tanggal' ? 'type="date"' : ''} value="${esc(d.adminIsi[f.id] || '')}">`).join('')}
         <p id="pesan-form" class="pesan" role="alert" hidden></p>
-        ${d.surat && (!d.noUsulan || d.kode === 'BSW') ? `<button type="button" class="btn wa" id="btn-docx" style="background:#1d4ed8;margin-top:18px">📄 ${d.kode === 'BSW' ? 'Unduh Surat Keterangan (.docx) untuk Srikandi' : 'Unduh draf surat (.docx) untuk Srikandi'}</button>
-          <p class="bantu-field">Nomor, tanggal, tanda tangan & nama penandatangan sengaja dikosongkan (diisi Srikandi). Status otomatis menjadi <b>Diproses</b>.</p>` : ''}
+        ${d.surat && (!d.noUsulan || d.kode === 'BSW') ? `<button type="button" class="btn wa" id="btn-docx" style="background:#1d4ed8;margin-top:18px">📄 ${d.kode === 'BSW' ? 'Unduh Surat Keterangan (.docx) untuk Srikandi' : d.kode === 'UKT' ? 'Unduh Nota Dinas + Lampiran untuk Srikandi' : 'Unduh draf surat (.docx) untuk Srikandi'}</button>
+          <p class="bantu-field">${d.kode === 'UKT' ? 'Terunduh 2 berkas: nota dinas Kajur ke Direktur (.docx) dan lampiran PDF (surat permohonan orang tua/wali, KK, SKTM). ' : ''}Nomor, tanggal, tanda tangan & nama penandatangan sengaja dikosongkan (diisi Srikandi). Status otomatis menjadi <b>Diproses</b>.</p>` : ''}
+        ${d.berkas ? `<button type="button" class="btn sekunder" id="btn-berkas">📎 Lihat / unduh lampiran PDF saja</button>` : ''}
         ${d.kolektif ? `<p class="langkah" style="margin-top:16px">${d.noUsulan
             ? `📑 Sudah masuk usulan <b>${esc(d.noUsulan)}</b>. Kelola (unduh ulang, tandai selesai) di menu <b>Usulan Kolektif</b>.`
             : d.kode === 'BSW'
@@ -148,6 +149,14 @@
     if (d.komplain) pasangKomplainKaprodi(d);
     const btnDocx = document.getElementById('btn-docx');
     if (btnDocx) btnDocx.onclick = () => unduhDraf(d, btnDocx);
+    const btnBerkas = document.getElementById('btn-berkas');
+    if (btnBerkas) btnBerkas.onclick = async () => {
+      const label = btnBerkas.innerHTML;
+      btnBerkas.disabled = true; btnBerkas.innerHTML = '<span class="putar kecil"></span> Mengambil lampiran…';
+      try { await unduhLampiran(d); }
+      catch (e) { pesanForm(e.message || 'Lampiran gagal diunduh.'); }
+      finally { btnBerkas.disabled = false; btnBerkas.innerHTML = label; }
+    };
     const btnTeruskan = document.getElementById('btn-teruskan');
     if (btnTeruskan) btnTeruskan.addEventListener('click', () => {
       // WA terbuka lewat tautan; pencatatan di server berjalan bersamaan.
@@ -289,6 +298,7 @@
       </form>`;
     document.getElementById('btn-batal').onclick = beranda;
     document.getElementById('form-ajuan').addEventListener('submit', (e) => { e.preventDefault(); kirim(l); });
+    pasangBerkas();
     const btnTambah = document.getElementById('btn-tambah-grup');
     if (btnTambah) btnTambah.onclick = () => {
       const g = $isi.querySelector('.grup-isian[hidden]');
@@ -349,15 +359,128 @@
         input = `<input id="${id}" inputmode="numeric"${ph}>`; break;
       case 'hp':
         input = `<input id="${id}" type="tel" inputmode="tel" autocomplete="tel" placeholder="mis. 0812xxxxxxxx">`; break;
+      case 'berkas':
+        return htmlBerkas(f);
       default:
         input = `<input id="${id}" maxlength="300"${ph}>`;
     }
     return label + input + (f.bantu ? `<p class="bantu-field">${esc(f.bantu)}</p>` : '');
   }
 
+  /* ---------- Unggah berkas (beberapa kotak → digabung jadi satu PDF) ---------- */
+  const MAKS_BERKAS_MB = 10;    // per berkas yang dipilih
+  const MAKS_PDF_MB = 12;       // PDF gabungan yang dikirim ke server
+
+  function htmlBerkas(f) {
+    return `<fieldset class="grup-berkas" id="f-${esc(f.id)}" tabindex="-1">
+      <legend>${esc(f.label)}${f.wajib ? '<span class="wajib">*</span>' : ''}</legend>
+      <p class="bantu-field" style="margin-top:0">${esc(f.bantu || 'Foto atau scan yang jelas (JPG, PNG, atau PDF). Semua berkas otomatis digabung menjadi satu PDF.')}</p>
+      ${(f.bagian || []).map((b, i) => `
+        <div class="kotak-berkas" data-bagian="${esc(b.id)}">
+          <label for="fb-${esc(f.id)}-${esc(b.id)}">${i + 1}. ${esc(b.label)}${b.wajib !== false ? '<span class="wajib">*</span>' : ''}</label>
+          ${b.catatan ? `<p class="catatan-berkas">⚠ ${esc(b.catatan)}</p>` : ''}
+          <input type="file" id="fb-${esc(f.id)}-${esc(b.id)}" accept="image/jpeg,image/png,image/webp,application/pdf" data-berkas="${esc(f.id)}" data-bagian="${esc(b.id)}">
+          <span class="nama-berkas" aria-live="polite"></span>
+        </div>`).join('')}
+    </fieldset>`;
+  }
+
+  function pasangBerkas() {
+    $isi.querySelectorAll('input[data-berkas]').forEach((el) => el.addEventListener('change', () => {
+      const file = el.files[0], info = el.parentElement.querySelector('.nama-berkas');
+      const pesan = document.getElementById('pesan-form');
+      if (pesan) pesan.hidden = true;
+      el.parentElement.classList.toggle('terisi', !!file);
+      if (!file) { info.textContent = ''; return; }
+      const mb = file.size / 1048576;
+      if (!jenisBerkasOk(file)) { el.value = ''; el.parentElement.classList.remove('terisi'); info.textContent = '✕ Format tidak didukung. Gunakan JPG, PNG, atau PDF.'; return; }
+      if (mb > MAKS_BERKAS_MB) { el.value = ''; el.parentElement.classList.remove('terisi'); info.textContent = `✕ Terlalu besar (${mb.toFixed(1)} MB). Maksimal ${MAKS_BERKAS_MB} MB.`; return; }
+      info.textContent = `✓ ${file.name} (${mb < 1 ? Math.round(mb * 1024) + ' KB' : mb.toFixed(1) + ' MB'})`;
+    }));
+  }
+
+  function jenisBerkasOk(file) {
+    return /^image\/(jpeg|png|webp)$/.test(file.type) || file.type === 'application/pdf' || /\.(jpe?g|png|webp|pdf)$/i.test(file.name);
+  }
+
+  /** Gabungkan berkas (urut sesuai kotak) menjadi satu PDF; gambar diperkecil & dimasukkan ke halaman A4. */
+  async function gabungPdf(files) {
+    await muatSkrip('https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js');
+    const { PDFDocument } = window.PDFLib;
+    const out = await PDFDocument.create();
+    for (const { file, label } of files) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      if (pdf) {
+        let src;
+        try { src = await PDFDocument.load(bytes, { ignoreEncryption: true }); }
+        catch (e) { throw new Error(`${label}: PDF tidak dapat dibaca. Coba unggah sebagai foto/JPG.`); }
+        const hal = await out.copyPages(src, src.getPageIndices());
+        hal.forEach((h) => out.addPage(h));
+      } else {
+        const jpg = await kecilkanGambar(file, label);
+        const img = await out.embedJpg(jpg);
+        const datar = img.width > img.height;
+        const W = datar ? 842 : 595, H = datar ? 595 : 842, m = 24;
+        const s = Math.min((W - 2 * m) / img.width, (H - 2 * m) / img.height);
+        const page = out.addPage([W, H]);
+        page.drawImage(img, { x: (W - img.width * s) / 2, y: (H - img.height * s) / 2, width: img.width * s, height: img.height * s });
+      }
+    }
+    return out.save();
+  }
+
+  async function kecilkanGambar(file, label) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((ok, gagal) => {
+        const i = new Image();
+        i.onload = () => ok(i);
+        i.onerror = () => gagal(new Error(`${label}: gambar tidak dapat dibuka. Gunakan format JPG atau PNG.`));
+        i.src = url;
+      });
+      const maks = 1800, s = Math.min(1, maks / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  function keBase64(bytes) {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  function unduhBlob(blob, namaFile) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = namaFile.replace(/[\\/:*?"<>|]/g, '-');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
   async function kirim(l) {
     const data = {};
+    let berkas = null;
     for (const f of l.field) {
+      if (f.tipe === 'berkas') {
+        const files = [];
+        for (const b of f.bagian || []) {
+          const el = document.getElementById(`fb-${f.id}-${b.id}`);
+          if (el.files[0]) files.push({ file: el.files[0], label: b.label });
+          else if (f.wajib && b.wajib !== false) return pesanForm(`Unggah berkas: ${b.label}.`, el.id);
+        }
+        if (files.length) berkas = { id: f.id, files };
+        data[f.id] = '';
+        continue;
+      }
       const v = (document.getElementById('f-' + f.id).value || '').trim();
       if (f.wajib && !v) return pesanForm(`${f.label} wajib diisi.`, 'f-' + f.id);
       data[f.id] = f.tipe === 'rupiah' ? v.replace(/\D/g, '') : v;
@@ -372,7 +495,18 @@
     btn.disabled = true;
     btn.innerHTML = '<span class="putar kecil"></span> Menyimpan…';
     try {
-      const res = await api({ aksi: 'ajukan', token: sesi.token, kode: l.kode, data });
+      const kirimBerkas = [];
+      if (berkas) {
+        btn.innerHTML = '<span class="putar kecil"></span> Menggabungkan berkas…';
+        let pdf;
+        try { pdf = await gabungPdf(berkas.files); }
+        catch (e) { return pesanForm(e.message || 'Berkas gagal digabung.'); }
+        const mb = pdf.length / 1048576;
+        if (mb > MAKS_PDF_MB) return pesanForm(`Gabungan berkas terlalu besar (${mb.toFixed(1)} MB, maksimal ${MAKS_PDF_MB} MB). Kecilkan atau foto ulang berkas PDF yang besar.`);
+        kirimBerkas.push({ id: berkas.id, data: keBase64(pdf) });
+        btn.innerHTML = '<span class="putar kecil"></span> Mengunggah…';
+      }
+      const res = await api({ aksi: 'ajukan', token: sesi.token, kode: l.kode, data, berkas: kirimBerkas }, kirimBerkas.length ? 120000 : 45000);
       if (!res.ok) {
         if (res.kode === 'AUTH') { SSO.keluar(false); return tampilMasuk('Sesi berakhir, silakan masuk lagi.'); }
         return pesanForm(res.pesan || 'Gagal menyimpan.');
@@ -416,6 +550,25 @@
             <strong>usulan Ketua Jurusan kepada Direktur</strong>. Direktorat kemudian menerbitkan surat pengembalian
             (satu surat berisi semua instansi tujuan Anda). Setelah status <strong>Selesai</strong>, surat dapat
             diunduh di aplikasi <strong>Cari Surat Mahasiswa</strong>.
+          </div>
+          <button type="button" class="btn sekunder" id="btn-selesai">Kembali ke daftar permohonan</button>
+        </section>`;
+      document.getElementById('btn-selesai').onclick = muat;
+      return scrollTo(0, 0);
+    }
+    if (l.kode === 'UKT') {
+      $isi.innerHTML = `
+        <section class="kartu sukses">
+          <div class="centang" aria-hidden="true">✓</div>
+          <h2>Permohonan tersimpan</h2>
+          <p class="bantu" style="margin-top:0">${esc(l.nama)}</p>
+          <div class="no-reg">${esc(res.no)}</div>
+          <p class="bantu" style="margin-top:6px">Berkas lampiran sudah tergabung menjadi satu PDF dan tersimpan.</p>
+          <div class="langkah">
+            <strong>Selanjutnya:</strong> Kaprodi/admin prodi memeriksa permohonan dan berkas Anda, lalu
+            <strong>Ketua Jurusan</strong> mengusulkannya kepada <strong>Direktur</strong> lewat nota dinas.
+            Pantau statusnya di <em>Permohonan saya</em>. Setelah surat balasan Direktorat terbit (status
+            <strong>Selesai</strong>), surat dapat diunduh di aplikasi <strong>Cari Surat Mahasiswa</strong>.
           </div>
           <button type="button" class="btn sekunder" id="btn-selesai">Kembali ke daftar permohonan</button>
         </section>`;
@@ -969,6 +1122,17 @@
         semester: (adm && adm._semester) || w.semester || '-', ta: w.ta
       };
     }
+    if (d.kode === 'UKT') {
+      // Nota Dinas Kajur → Direktur: Permohonan Relaksasi Pembayaran UKT (satu nota per mahasiswa)
+      const rp = String(i.nominal_ukt || '').replace(/\D/g, '');
+      const ang = String(i.angsuran || '').trim();
+      return Object.assign(umum, {
+        semester: teksSemester(i.semester),
+        ukt: rp ? 'Rp ' + Number(rp).toLocaleString('id-ID') : '-',
+        permohonan: ang ? (/kali/i.test(ang) ? 'Pembayaran secara angsuran sebanyak ' + ang : ang) : '-',
+        alasan: i.alasan || '-'
+      });
+    }
     if (d.kode === 'KMB') return Object.assign(umum, {
       instansi: i.instansi, tujuan_instansi: i.pimpinan_instansi, alamat_instansi: i.alamat_instansi,
       tujuan_bkd: i.bkd, alamat_bkd: i.alamat_bkd,
@@ -1012,9 +1176,17 @@
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 
+      // Relaksasi UKT: lampiran PDF ikut terunduh bersama nota dinas
+      if (d.berkas) {
+        btn.innerHTML = '<span class="putar kecil"></span> Mengambil lampiran…';
+        try { await unduhLampiran(d); }
+        catch (e) { pesanForm('Nota dinas terunduh, tetapi lampiran gagal: ' + (e.message || e) + ' Coba tombol "Lihat / unduh lampiran PDF saja".'); }
+      }
+
       // Simpan isian admin + tandai Diproses (bila masih Diajukan)
       const status = d.status === 'Diajukan' ? 'Diproses' : d.status;
-      const catatan = d.catatan || (d.status === 'Diajukan' ? 'Surat sedang diproses di Srikandi.' : '');
+      const catatan = d.catatan || (d.status === 'Diajukan'
+        ? (d.kode === 'UKT' ? 'Nota dinas usulan relaksasi UKT ke Direktur sedang diproses di Srikandi.' : 'Surat sedang diproses di Srikandi.') : '');
       const res = await api({ aksi: 'ubahStatus', token: sesi.token, no: d.no, status, catatan, admin: adm });
       if (res.ok) {
         Object.assign(d, { status: res.status, catatan: res.catatan, diperbarui: res.diperbarui, adminIsi: adm });
@@ -1028,10 +1200,22 @@
     }
   }
 
+  /** Ambil lampiran PDF (tersimpan privat di Drive jurusan) lewat server, lalu unduh. */
+  async function unduhLampiran(d) {
+    const res = await api({ aksi: 'berkas', token: sesi.token, no: d.no }, 90000);
+    if (!res.ok) {
+      if (res.kode === 'AUTH') { SSO.keluar(false); tampilMasuk('Sesi berakhir, silakan masuk lagi.'); }
+      throw new Error(res.pesan || 'Lampiran tidak ditemukan.');
+    }
+    const bin = atob(res.data), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    unduhBlob(new Blob([bytes], { type: 'application/pdf' }), res.nama || `${d.no} Lampiran - ${d.nama}.pdf`);
+  }
+
   /* ===================== UTILITAS ===================== */
-  async function api(data) {
+  async function api(data, batasMs) {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 45000);
+    const t = setTimeout(() => ctrl.abort(), batasMs || 45000);
     try {
       const r = await fetch(CFG.API_URL, {
         method: 'POST',

@@ -310,3 +310,15 @@ hr.pemisah { border: 0; border-top: 1.5px dashed #d5e5e3; margin: 18px 0 4px; }
 .btn.sorot { box-shadow: 0 0 0 3px #fde68a; }
 .pilih-hasil .opsi input { width: auto; flex: 0 0 auto; margin: 3px 0 0; padding: 0; min-height: 0; box-shadow: none; }
 .pilih-hasil .opsi span { flex: 1; text-align: left; }
+
+/* ---------- Unggah berkas (Relaksasi UKT) ---------- */
+.grup-berkas { border: 1.5px solid var(--garis); border-radius: 14px; padding: 6px 14px 14px; margin: 18px 0 0; }
+.grup-berkas:focus { outline: 2px solid var(--teal); outline-offset: 2px; }
+.grup-berkas legend { font-weight: 800; font-size: 13.5px; color: var(--teal-tua); padding: 0 6px; }
+.kotak-berkas { margin-top: 12px; padding: 12px; border: 1.5px dashed var(--garis); border-radius: 12px; background: #fbfdfd; }
+.kotak-berkas.terisi { border-style: solid; border-color: var(--teal); background: var(--teal-muda); }
+.kotak-berkas label { margin-top: 0; }
+.kotak-berkas input[type=file] { width: 100%; margin-top: 8px; font: inherit; font-size: 13.5px; padding: 8px; border: 0; background: none; }
+.catatan-berkas { margin: 4px 0 0; font-size: 12.5px; font-weight: 700; color: var(--merah); }
+.nama-berkas { display: block; font-size: 12.5px; color: var(--teal-tua); font-weight: 600; word-break: break-all; }
+.nama-berkas:empty { display: none; }

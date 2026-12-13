@@ -2,11 +2,16 @@
  * LAYANAN PERMOHONAN — Gizi-Link, Jurusan Gizi Poltekkes Kemenkes Makassar
  *
  * Mahasiswa (sudah masuk lewat Gizi-Link) mengisi form permohonan:
- *   1. Angsuran UKT
- *   2. Surat Keterangan Tidak Sedang Menerima Beasiswa
+ *   1. Relaksasi Pembayaran UKT (unggah surat ortu/wali, KK, SKTM → 1 PDF di Drive)
+ *      → admin unduh nota dinas Kajur ke Direktur (.docx) + lampiran → Srikandi; tombol WA Direktorat tetap ada
+ *   2. Surat Keterangan Tidak Sedang Menerima Beasiswa → draf .docx per mahasiswa → Srikandi (TTE Kajur)
+ *   2b. Surat Keterangan Aktif Kuliah (TTE Ketua Jurusan, sambil menunggu layanan Direktorat)
  *   3. Surat Izin Pengambilan Data Awal        → admin unduh draf .docx → Srikandi
  *   4. Pengembalian ke Instansi (D4 RPL, Profesi Reguler/RPL) → admin gabung jadi 1 nota dinas
  *      usulan Kajur ke Direktur (.docx, menu Usulan Kolektif) → Srikandi → surat per mahasiswa di Cari Surat
+ *   5. Komplain Nilai (SOP 113/SOP-AP/4.1/PKMS, jalur Kaprodi):
+ *      mahasiswa → Kaprodi/admin prodi "Kirim ke Dosen" → dosen pengampu menanggapi → Kaprodi memutuskan
+ *      & menyampaikan ke mahasiswa. Daftar dosen diambil dari sheet Staf portal (Properti Skrip PORTAL_SHEET_ID).
  * Data tersimpan di sheet (satu tab per jenis) sebagai arsip; Kaprodi/admin
  * memantau & mengubah kolom Status langsung di Google Sheet. Setelah tersimpan,
  * mahasiswa menekan tombol "Kirim ke WA" — pesan sudah terisi otomatis.
@@ -23,7 +28,7 @@
  *
  * MENGUBAH NOMOR WA TUJUAN: cukup edit tab "Pengaturan" (tidak perlu deploy ulang).
  * PEMANTAUAN: isi kolom "Permohonan" di sheet Staf portal, campuran prodi & jenis.
- *   Kaprodi D3 → "D3, UKT, BSW" · Kepala Unit Lab → "DATA" · Tim akademik → "KMB" · Kajur → "semua"
+ *   Kaprodi D3 → "D3, UKT, BSW, KNL" · Kepala Unit Lab → "DATA, IZP" · Tim akademik → "KMB" · Kajur → "semua"
  * REKAP EMAIL PAGI: isi email di tab "Rekap Email", lalu jalankan fungsi pasangRekapEmail SEKALI.
  * MENAMBAH/MENGUBAH ISIAN FORM: ubah daftar JENIS di bawah, Simpan, jalankan setup,
  * lalu Kelola deployment → Versi baru.
@@ -34,8 +39,10 @@ var CONFIG = {
   WA_DEFAULT: '6285255549979',   // nomor uji coba; ganti per jenis di tab "Pengaturan"
   STATUS: ['Diajukan', 'Diproses', 'Selesai', 'Ditolak'],
   MAKS_TEKS: 1000,
-  URL_APLIKASI: 'https://jurusan-gizi.github.io/layanan-permohonan/'
+  URL_APLIKASI: 'https://jurusan-gizi.github.io/layanan-permohonan/',
+  BATAS_KOMPLAIN_JAM: 72          // SOP Komplain Nilai: maksimal 3x24 jam setelah nilai diumumkan
 };
+var STATUS_KOMPLAIN = ['Diajukan', 'Dikirim ke Dosen', 'Ditanggapi Dosen', 'Selesai', 'Ditolak'];
 
 /* Isian umum yang selalu ada di akhir setiap form */
 var FIELD_HP = { id: 'no_hp', label: 'No. HP/WA aktif', tipe: 'hp', wajib: true };
@@ -43,30 +50,64 @@ var SEMESTER = { id: 'semester', label: 'Semester', tipe: 'pilih', opsi: ['1', '
 
 /**
  * Daftar jenis permohonan. Urutan di sini = urutan tombol di aplikasi.
- * tipe: teks | panjang | angka | rupiah | tanggal | pilih | hp
+ * tipe: teks | panjang | angka | rupiah | tanggal | pilih | hp | berkas (unggah → 1 PDF di Drive)
  */
 var JENIS = [
   {
+    // Tab tetap "Angsuran UKT" agar data lama tidak hilang.
     kode: 'UKT', tab: 'Angsuran UKT', ikon: '💰', warna: '#0F766E',
-    nama: 'Permohonan Angsuran UKT',
-    ringkas: 'Mengangsur pembayaran UKT semester berjalan',
+    nama: 'Permohonan Relaksasi Pembayaran UKT',
+    ringkas: 'Angsuran UKT · unggah surat orang tua/wali, KK & SKTM',
+    surat: 'relaksasi-ukt.docx',  // admin unduh nota dinas Kajur → Direktur (.docx) + lampiran PDF → Srikandi
+    waDirektorat: true,           // tombol "Teruskan ke WA admin Direktorat" tetap ada
     field: [
       SEMESTER,
       { id: 'nominal_ukt', label: 'Besaran UKT per semester', tipe: 'rupiah', wajib: true },
       { id: 'angsuran', label: 'Jumlah angsuran yang diminta', tipe: 'pilih', opsi: ['2 kali', '3 kali'], wajib: true },
       { id: 'alasan', label: 'Alasan permohonan', tipe: 'panjang', wajib: true, bantu: 'Jelaskan singkat kondisi yang membuat perlu mengangsur.' },
+      { id: 'berkas', label: 'Berkas lampiran (PDF)', tipe: 'berkas', wajib: true,
+        bantu: 'Foto atau scan yang jelas (JPG, PNG, atau PDF). Ketiga berkas otomatis digabung menjadi satu PDF.',
+        bagian: [
+          { id: 'surat_ortu', label: 'Surat permohonan relaksasi UKT', catatan: 'Wajib bertanda tangan orang tua/wali' },
+          { id: 'kk', label: 'Kartu Keluarga (KK)' },
+          { id: 'sktm', label: 'Surat Keterangan Tidak Mampu (SKTM)' }
+        ] },
       FIELD_HP
     ]
   },
   {
     kode: 'BSW', tab: 'Ket Tidak Terima Beasiswa', ikon: '🎓', warna: '#B45309',
     nama: 'Surat Keterangan Tidak Sedang Menerima Beasiswa',
-    ringkas: 'Syarat pendaftaran beasiswa',
+    ringkas: 'Syarat pendaftaran beasiswa · diterbitkan Ketua Jurusan Gizi',
+    surat: 'suket-beasiswa.docx',            // Surat Keterangan per mahasiswa, TTE Ketua Jurusan lewat Srikandi
+    cariSurat: true,                         // (sejak 23/10/2026 tidak lagi diusulkan ke Direktur)
+    pesanUsulan: 'Masuk usulan kolektif Ketua Jurusan ke Direktur ({no}, {tgl}). Surat sedang diproses Direktorat.',
+    pesanSelesai: 'Surat sudah terbit. Silakan unduh di aplikasi Cari Surat.',
     field: [
       SEMESTER,
-      { id: 'beasiswa', label: 'Nama beasiswa yang akan dilamar', tipe: 'teks', wajib: true, contoh: 'mis. Beasiswa Bank Indonesia 2026' },
+      { id: 'beasiswa', label: 'Nama beasiswa yang akan dilamar', tipe: 'teks', wajib: true, contoh: 'mis. Program Beasiswa Pemerintah Provinsi Sulawesi Selatan' },
       { id: 'penyelenggara', label: 'Penyelenggara beasiswa', tipe: 'teks', wajib: false },
       { id: 'batas_waktu', label: 'Batas waktu pendaftaran', tipe: 'tanggal', wajib: true },
+      { id: 'tempat_lahir', label: 'Tempat lahir', tipe: 'teks', wajib: true },
+      { id: 'tanggal_lahir', label: 'Tanggal lahir', tipe: 'tanggal', wajib: true },
+      { id: 'agama', label: 'Agama', tipe: 'pilih', opsi: ['Islam', 'Kristen Protestan', 'Katolik', 'Hindu', 'Buddha', 'Konghucu'], wajib: true },
+      { id: 'nik', label: 'NIK (sesuai KTP)', tipe: 'angka', wajib: true, contoh: '16 digit', bantu: 'Hanya dipakai untuk surat keterangan ini.' },
+      { id: 'alamat_ktp', label: 'Alamat sesuai KTP', tipe: 'panjang', wajib: true },
+      { id: 'ipk', label: 'IPK terakhir', tipe: 'teks', wajib: false, contoh: 'mis. 3,65', bantu: 'Mahasiswa semester 1 boleh dikosongkan.' },
+      FIELD_HP
+    ],
+    kolomAdmin: ['No. Usulan']
+  },
+  {
+    kode: 'SKA', tab: 'Suket Aktif Kuliah', ikon: '🎒', warna: '#0E7490',
+    nama: 'Surat Keterangan Aktif Kuliah',
+    ringkas: 'Diterbitkan Ketua Jurusan Gizi · lebih cepat sambil menunggu layanan Direktorat',
+    surat: 'suket-aktif.docx',               // draf .docx → Srikandi (TTE Ketua Jurusan) → PDF di Cari Surat
+    cariSurat: true,
+    // semester & tahun akademik dihitung otomatis dari angkatan + tanggal (dapat dikoreksi admin saat unduh draf)
+    field: [
+      { id: 'tempat_lahir', label: 'Tempat lahir', tipe: 'teks', wajib: true },
+      { id: 'tanggal_lahir', label: 'Tanggal lahir', tipe: 'tanggal', wajib: true },
       FIELD_HP
     ]
   },
@@ -89,6 +130,25 @@ var JENIS = [
     ]
   },
   {
+    kode: 'IZP', tab: 'Izin Penelitian', ikon: '🔬', warna: '#0F766E',
+    nama: 'Surat Izin Penelitian',
+    ringkas: 'Permohonan izin penelitian ke instansi · terbit lewat Srikandi',
+    surat: 'izin-penelitian.docx',   // draf .docx → Srikandi (TTE Ketua Jurusan) → PDF muncul di Cari Surat
+    cariSurat: true,
+    field: [
+      { id: 'tempat_lahir', label: 'Tempat lahir', tipe: 'teks', wajib: true },
+      { id: 'tanggal_lahir', label: 'Tanggal lahir', tipe: 'tanggal', wajib: true },
+      { id: 'kelamin', label: 'Jenis kelamin', tipe: 'pilih', opsi: ['Laki-laki', 'Perempuan'], wajib: true },
+      { id: 'alamat_mhs', label: 'Alamat tempat tinggal', tipe: 'panjang', wajib: true },
+      { id: 'judul', label: 'Judul penelitian', tipe: 'panjang', wajib: true },
+      { id: 'waktu', label: 'Waktu penelitian', tipe: 'teks', wajib: true, contoh: 'mis. Oktober–November 2026' },
+      { id: 'lokasi', label: 'Lokasi penelitian', tipe: 'teks', wajib: true, contoh: 'mis. UPT Puskesmas Mangarabombang' },
+      { id: 'ditujukan', label: 'Surat ditujukan kepada', tipe: 'teks', wajib: true, contoh: 'mis. Kepala Puskesmas Mangarabombang Kabupaten Takalar' },
+      { id: 'alamat_tujuan', label: 'Alamat instansi tujuan', tipe: 'panjang', wajib: true, contoh: 'mis. Jl. Poros Takalar-Jeneponto KM.47' },
+      FIELD_HP
+    ]
+  },
+  {
     kode: 'KMB', tab: 'Usulan Pengembalian', ikon: '↩️', warna: '#7C3AED',
     nama: 'Pengembalian ke Instansi (Tugas/Izin Belajar)',
     ringkas: 'Mahasiswa tugas belajar/izin belajar · diusulkan kolektif ke Direktur',
@@ -96,6 +156,8 @@ var JENIS = [
     kolektif: true,               // admin menggabungkan banyak mahasiswa jadi 1 nota dinas usulan
     cariSurat: true,              // surat terbit (per mahasiswa) diunduh di Cari Surat
     templatKolektif: 'usulan-pengembalian.docx',
+    pesanUsulan: 'Masuk usulan Ketua Jurusan ke Direktur ({no}, {tgl}). Surat pengembalian sedang diproses.',
+    pesanSelesai: 'Surat pengembalian sudah terbit. Silakan unduh di aplikasi Cari Surat.',
     field: [
       { id: 'jalur', label: 'Jalur', tipe: 'pilih', opsi: ['Reguler', 'RPL'], wajib: true,
         opsiProdi: { d4: ['RPL'] }, bantu: 'Sarjana Terapan hanya jalur RPL.' },
@@ -110,10 +172,33 @@ var JENIS = [
       FIELD_HP
     ],
     kolomAdmin: ['No. Usulan']    // diisi otomatis saat admin membuat nota dinas usulan
+  },
+  {
+    kode: 'KNL', tab: 'Komplain Nilai', ikon: '📊', warna: '#DC2626',
+    nama: 'Komplain Nilai Mata Kuliah',
+    ringkas: 'Nilai dianggap tidak sesuai · diperiksa Kaprodi bersama dosen pengampu',
+    komplain: true,
+    status: STATUS_KOMPLAIN,
+    field: [
+      { id: 'tanggal_nilai', label: 'Tanggal nilai diumumkan', tipe: 'tanggal', wajib: true,
+        bantu: 'Sesuai SOP, komplain diajukan paling lambat 3×24 jam setelah nilai diumumkan (LMS, WA grup, mading, dll).' },
+      SEMESTER,
+      { id: 'tahun_akademik', label: 'Tahun akademik', tipe: 'teks', wajib: true, contoh: 'mis. 2026/2027' },
+      { id: 'mata_kuliah', label: 'Nama mata kuliah', tipe: 'teks', wajib: true },
+      { id: 'kode_mk', label: 'Kode mata kuliah', tipe: 'teks', wajib: false },
+      { id: 'dosen', label: 'Dosen pengampu', tipe: 'dosen', wajib: true, bantu: 'Dosen yang memberi nilai tersebut.' },
+      { id: 'komponen', label: 'Komponen nilai yang dikomplain', tipe: 'pilih', opsi: ['Nilai akhir', 'UTS', 'UAS', 'Tugas', 'Praktikum', 'Lainnya'], wajib: true },
+      { id: 'nilai_tertera', label: 'Nilai yang tertera', tipe: 'teks', wajib: true, contoh: 'mis. C (62)' },
+      { id: 'alasan', label: 'Alasan komplain', tipe: 'panjang', wajib: true, bantu: 'Jelaskan mengapa nilai dianggap tidak sesuai.' },
+      { id: 'bukti', label: 'Tautan bukti (opsional)', tipe: 'teks', wajib: false, contoh: 'mis. link Google Drive tangkapan layar KHS/LMS' },
+      FIELD_HP
+    ],
+    kolomAdmin: ['ID Dosen', 'Batas 3x24 Jam', 'Catatan untuk Dosen', 'Dikirim ke Dosen',
+      'Hasil Tanggapan Dosen', 'Nilai Baru', 'Penjelasan Dosen', 'Ditanggapi Dosen']
   }
 ];
 
-var KOLOM_AWAL = ['No. Registrasi', 'Waktu Pengajuan', 'NIM', 'Nama', 'Prodi', 'Kelas'];
+var KOLOM_AWAL = ['No. Registrasi', 'Waktu Pengajuan', 'NIM', 'Nama', 'Prodi', 'Kelas', 'Angkatan'];
 var KOLOM_AKHIR = ['Status', 'Catatan Admin', 'Diperbarui'];
 function adminField_(j) { return j.adminField || []; }
 
@@ -154,7 +239,7 @@ function setup() {
     }
     // Dropdown status untuk Kaprodi/admin
     var kolStatus = kolom_(sh, 'Status');
-    var aturan = SpreadsheetApp.newDataValidation().requireValueInList(CONFIG.STATUS, true).build();
+    var aturan = SpreadsheetApp.newDataValidation().requireValueInList(j.status || CONFIG.STATUS, true).build();
     sh.getRange(2, kolStatus, Math.max(sh.getMaxRows() - 1, 1), 1).setDataValidation(aturan);
   });
 
@@ -182,6 +267,13 @@ function setup() {
     re.appendRow(['DATA', '', 'Kepala Unit Lab: rekap surat data awal']);
     re.appendRow(['KMB', '', 'Tim akademik: rekap surat pengembalian']);
   }
+  var ko = ss.getSheetByName('Komplain Nilai');
+  if (ko) ko.getRange(1, kolom_(ko, 'ID Dosen'), ko.getMaxRows(), 1).setNumberFormat('@');
+  if (!PropertiesService.getScriptProperties().getProperty('PORTAL_SHEET_ID')) {
+    Logger.log('PERHATIAN: Properti Skrip PORTAL_SHEET_ID belum diisi (ID Google Sheet portal Gizi-Link, untuk daftar dosen Komplain Nilai).');
+  }
+
+  folderLampiran_();   // folder lampiran (sekaligus meminta izin Google Drive)
 
   if (!PropertiesService.getScriptProperties().getProperty('SSO_SECRET')) {
     Logger.log('PERHATIAN: Properti Skrip SSO_SECRET belum diisi. Salin dari Apps Script portal Gizi-Link.');
@@ -207,13 +299,17 @@ function doPost(e) {
     var staf = verifikasiStafSSO_(req.token);
     if (staf) {
       var lingkup = lingkupStaf_(staf);
-      if (req.aksi === 'badge') return json_({ ok: true, jumlah: lingkup.length ? hitungBaru_(lingkup) : 0, label: 'baru' });
-      if (!lingkup.length) return json_({ ok: false, kode: 'AKSES', pesan: 'Akun Anda belum diberi akses pemantauan permohonan. Hubungi admin jurusan.' });
+      if (req.aksi === 'badge') return json_({ ok: true, jumlah: (lingkup.length ? hitungBaru_(lingkup) : 0) + hitungDosen_(staf), label: 'baru' });
+      // Semua dosen: kotak masuk Komplain Nilai yang dikirim Kaprodi kepadanya
       if (req.aksi === 'pantau') return json_(pantau_(staf, lingkup));
+      if (req.aksi === 'tanggapi') return json_(tanggapi_(staf, req));
+      if (!lingkup.length) return json_({ ok: false, kode: 'AKSES', pesan: 'Akun Anda belum diberi akses pemantauan permohonan. Hubungi admin jurusan.' });
+      if (req.aksi === 'kirimDosen') return json_(kirimDosen_(staf, lingkup, req));
       if (req.aksi === 'ubahStatus') return json_(ubahStatus_(staf, lingkup, req));
       if (req.aksi === 'teruskan') return json_(teruskan_(staf, lingkup, req));
       if (req.aksi === 'usulkan') return json_(usulkan_(staf, lingkup, req));
       if (req.aksi === 'aturUsulan') return json_(aturUsulan_(staf, lingkup, req));
+      if (req.aksi === 'berkas') return json_(ambilBerkas_(staf, lingkup, req));
       return json_({ ok: false, pesan: 'Aksi tidak dikenal.' });
     }
 
@@ -235,8 +331,14 @@ function json_(o) {
 /* ===================== MUAT: daftar layanan + riwayat ===================== */
 function muat_(mhs) {
   var atur = pengaturan_();
-  var layanan = JENIS.filter(function (j) { return (!atur[j.kode] || atur[j.kode].aktif) && prodiBoleh_(j, mhs.prodi); }).map(function (j) {
+  var dosen = null;
+  try { dosen = daftarDosen_().map(function (d) { return d.nama; }); } catch (e) { Logger.log(e.message); }
+  var layanan = JENIS.filter(function (j) {
+    if (j.field.some(function (f) { return f.tipe === 'dosen'; }) && !(dosen && dosen.length)) return false;   // daftar dosen belum tersambung
+    return (!atur[j.kode] || atur[j.kode].aktif) && prodiBoleh_(j, mhs.prodi);
+  }).map(function (j) {
     var field = j.field.map(function (f) {
+      if (f.tipe === 'dosen') return Object.assign({}, f, { tipe: 'pilih', opsi: dosen });
       return f.opsiProdi ? Object.assign({}, f, { opsi: opsiUntuk_(f, mhs.prodi), opsiProdi: undefined }) : f;
     });
     return { kode: j.kode, nama: j.nama, ringkas: j.ringkas, ikon: j.ikon, warna: j.warna, field: field, surat: !!(j.surat || j.kolektif), kolektif: !!j.kolektif };
@@ -284,17 +386,35 @@ function ajukan_(mhs, req) {
   if (!prodiBoleh_(j, mhs.prodi)) return { ok: false, pesan: 'Layanan ini tidak tersedia untuk prodi Anda.' };
 
   // Validasi isian di server
-  var isi = {}, data = req.data || {};
+  var isi = {}, data = req.data || {}, dosenTerpilih = null;
   for (var i = 0; i < j.field.length; i++) {
     var f = j.field[i];
+    if (f.tipe === 'berkas') {   // berkas dikirim terpisah (req.berkas), disimpan ke Drive di bawah
+      var adaBerkas = (req.berkas || []).some(function (b) { return b && b.id === f.id && b.data; });
+      if (f.wajib && !adaBerkas) return { ok: false, pesan: f.label + ' wajib diunggah.' };
+      isi[f.id] = '';
+      continue;
+    }
     var v = String(data[f.id] == null ? '' : data[f.id]).trim().slice(0, CONFIG.MAKS_TEKS);
     if (f.wajib && !v) return { ok: false, pesan: f.label + ' wajib diisi.' };
+    if (v && f.tipe === 'dosen') {
+      dosenTerpilih = cariDosen_(v);
+      if (!dosenTerpilih) return { ok: false, pesan: 'Dosen pengampu tidak ditemukan. Muat ulang halaman lalu pilih lagi.' };
+    }
     if (v && f.tipe === 'pilih' && opsiUntuk_(f, mhs.prodi).indexOf(v) < 0) return { ok: false, pesan: f.label + ' tidak valid.' };
     if (v && (f.tipe === 'angka' || f.tipe === 'rupiah')) { v = v.replace(/[^\d]/g, ''); if (!v) return { ok: false, pesan: f.label + ' harus berupa angka.' }; }
     if (v && f.tipe === 'tanggal' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return { ok: false, pesan: f.label + ' tidak valid.' };
     if (v && f.tipe === 'hp') { v = v.replace(/[^\d+]/g, ''); if (v.replace(/\D/g, '').length < 9) return { ok: false, pesan: 'Nomor HP tidak valid.' }; }
+    if (v && f.id === 'nik' && v.length !== 16) return { ok: false, pesan: 'NIK harus 16 digit.' };
+    if (v && f.id === 'nik') v = "'" + v;                      // simpan sebagai teks (16 digit melebihi presisi angka Sheet)
     if (/^[=+\-@]/.test(v) && f.tipe !== 'hp') v = "'" + v;   // cegah isian dibaca sebagai rumus
     isi[f.id] = v;
+  }
+  var batas = '';
+  if (j.komplain) {
+    var tglNilai = new Date(isi.tanggal_nilai + 'T00:00:00+08:00');
+    if (tglNilai.getTime() > Date.now()) return { ok: false, pesan: 'Tanggal nilai diumumkan tidak boleh di masa depan.' };
+    batas = labelBatas_(isi.tanggal_nilai, new Date());
   }
   // Isian berpasangan (instansi_n + alamat_n): bila salah satu diisi, pasangannya wajib
   for (var g = 1; g <= 4; g++) {
@@ -310,11 +430,21 @@ function ajukan_(mhs, req) {
     var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
 
     // Cegah dobel: permohonan jenis yang sama masih berstatus Diajukan
+    // (Komplain Nilai: boleh beberapa, asal mata kuliahnya berbeda / komplain lama sudah diputuskan)
     if (sh.getLastRow() > 1) {
       var lama = sh.getRange(2, 1, sh.getLastRow() - 1, h.length).getValues();
       var iN = h.indexOf('NIM'), iS = h.indexOf('Status'), iNo = h.indexOf('No. Registrasi');
+      var iMk = h.indexOf('Nama mata kuliah'), normMk = function (x) { return String(x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
       for (var r = 0; r < lama.length; r++) {
-        if (normNim_(lama[r][iN]) === normNim_(mhs.nim) && String(lama[r][iS] || 'Diajukan') === 'Diajukan') {
+        if (normNim_(lama[r][iN]) !== normNim_(mhs.nim)) continue;
+        if (j.komplain) {
+          var st = String(lama[r][iS] || 'Diajukan');
+          if (st !== 'Selesai' && st !== 'Ditolak' && normMk(lama[r][iMk]) === normMk(isi.mata_kuliah)) {
+            return { ok: false, pesan: 'Komplain nilai mata kuliah ini (' + lama[r][iNo] + ') masih diproses.' };
+          }
+          continue;
+        }
+        if (String(lama[r][iS] || 'Diajukan') === 'Diajukan') {
           return { ok: false, pesan: 'Anda masih punya permohonan yang sama (' + lama[r][iNo] + ') dengan status Diajukan. Tunggu sampai diproses.' };
         }
       }
@@ -322,6 +452,19 @@ function ajukan_(mhs, req) {
 
     var now = new Date();
     var no = nomorBaru_(sh, h, j.kode, now);
+
+    // Simpan berkas lampiran (PDF gabungan) ke folder Drive jurusan — privat, hanya dibuka lewat aplikasi
+    var berkasF = j.field.filter(function (x) { return x.tipe === 'berkas'; });
+    for (var bi = 0; bi < berkasF.length; bi++) {
+      var bf = berkasF[bi];
+      if (h.indexOf(bf.label) < 0) throw new Error('Kolom "' + bf.label + '" belum ada di tab ' + j.tab + '. Jalankan fungsi setup.');
+      var kiriman = (req.berkas || []).filter(function (b) { return b && b.id === bf.id && b.data; })[0];
+      if (!kiriman) continue;
+      var hasil = simpanBerkas_(kiriman.data, no + ' Lampiran ' + j.nama.replace(/^Permohonan\s+/i, '') + ' - ' + (mhs.nama || mhs.nim) + '.pdf');
+      if (!hasil.ok) return hasil;
+      isi[bf.id] = hasil.url;
+    }
+
     var baris = h.map(function (kol) {
       switch (kol) {
         case 'No. Registrasi': return no;
@@ -330,9 +473,12 @@ function ajukan_(mhs, req) {
         case 'Nama': return mhs.nama || '';
         case 'Prodi': return mhs.prodi || '';
         case 'Kelas': return mhs.kelas || '';
+        case 'Angkatan': return mhs.angkatan ? "'" + mhs.angkatan : '';
         case 'Status': return 'Diajukan';
         case 'Catatan Admin': return '';
         case 'Diperbarui': return '';
+        case 'ID Dosen': return dosenTerpilih ? "'" + dosenTerpilih.id : '';
+        case 'Batas 3x24 Jam': return batas;
       }
       var f = j.field.filter(function (x) { return x.label === kol; })[0];
       return f ? isi[f.id] : '';
@@ -340,6 +486,7 @@ function ajukan_(mhs, req) {
     sh.appendRow(baris);
     sh.getRange(sh.getLastRow(), h.indexOf('Waktu Pengajuan') + 1).setNumberFormat('dd/MM/yyyy HH:mm');
 
+    if (j.komplain) return { ok: true, no: no, komplain: true, lewat: batas.indexOf('LEWAT') === 0, batas: batas };
     if (j.surat || j.kolektif) return { ok: true, no: no, surat: true, kolektif: !!j.kolektif };
     return { ok: true, no: no };
   } finally {
@@ -434,7 +581,8 @@ function semuaBaris_() {
 
 function hitungBaru_(lingkup) {
   return semuaBaris_().filter(function (o) {
-    return dalamLingkup_(lingkup, o) && String(o['Status'] || 'Diajukan') === 'Diajukan';
+    var st = String(o['Status'] || 'Diajukan');
+    return dalamLingkup_(lingkup, o) && (st === 'Diajukan' || (o._j.komplain && st === 'Ditanggapi Dosen'));
   }).length;
 }
 
@@ -460,13 +608,24 @@ function pantau_(staf, lingkup) {
       waktu: fmtWaktu_(o['Waktu Pengajuan']), nim: mhs.nim, nama: mhs.nama, prodi: mhs.prodi, kelas: mhs.kelas,
       status: String(o['Status'] || 'Diajukan'), catatan: String(o['Catatan Admin'] || ''),
       diperbarui: String(o['Diperbarui'] || ''),
-      rincian: j.field.filter(function (f) { return !(f.grup && !isi[f.id]); })
+      rincian: j.field.filter(function (f) { return !(f.grup && !isi[f.id]) && f.tipe !== 'berkas'; })
         .map(function (f) { return { label: f.label, nilai: nilaiTampil_(f, isi[f.id]) }; }),
       kolektif: !!j.kolektif,
+      komplain: !!j.komplain,
+      statusOpsi: j.status || CONFIG.STATUS,
+      batas: String(o['Batas 3x24 Jam'] || ''),
+      catatanDosen: String(o['Catatan untuk Dosen'] || ''),
+      dikirim: String(o['Dikirim ke Dosen'] || ''),
+      hasil: String(o['Hasil Tanggapan Dosen'] || ''),
+      nilaiBaru: nilaiSel_(o['Nilai Baru']),
+      penjelasan: String(o['Penjelasan Dosen'] || ''),
+      ditanggapi: String(o['Ditanggapi Dosen'] || ''),
+      angkatan: nilaiSel_(o['Angkatan']),
       noUsulan: String(o['No. Usulan'] || ''),
       hp: normWa_(isi.no_hp),
-      waDirektorat: j.surat || j.kolektif ? '' : normWa_((atur[j.kode] || {}).wa || CONFIG.WA_DEFAULT),
-      pesanDirektorat: j.surat || j.kolektif ? '' : pesanWa_(j, mhs, isi, String(o['No. Registrasi']), waktu, staf),
+      berkas: j.field.some(function (f) { return f.tipe === 'berkas' && isi[f.id]; }),
+      waDirektorat: tanpaWa_(j) ? '' : normWa_((atur[j.kode] || {}).wa || CONFIG.WA_DEFAULT),
+      pesanDirektorat: tanpaWa_(j) ? '' : pesanWa_(j, mhs, isi, String(o['No. Registrasi']), waktu, staf),
       surat: j.surat || '',
       isi: isi,
       adminField: adminField_(j),
@@ -477,18 +636,26 @@ function pantau_(staf, lingkup) {
     };
   });
   list.sort(function (a, b) { return a.waktu < b.waktu ? 1 : -1; });
+  var jenis = lingkup.length ? jenisLingkup_(lingkup) : [];
+  var adaKomplain = jenis.some(function (j) { return j.komplain; });
+  var status = adaKomplain
+    ? (jenis.every(function (j) { return j.komplain; }) ? STATUS_KOMPLAIN : ['Diajukan', 'Dikirim ke Dosen', 'Ditanggapi Dosen', 'Diproses', 'Selesai', 'Ditolak'])
+    : CONFIG.STATUS;
+  var dosen = [];
+  if (adaKomplain) { try { dosen = daftarDosen_().map(function (d) { return d.nama; }); } catch (e) { Logger.log(e.message); } }
   return {
     ok: true,
-    staf: { nama: staf.nama, lingkup: lingkup, label: labelLingkup_(lingkup) },
-    jenis: jenisLingkup_(lingkup).map(function (j) { return { kode: j.kode, nama: j.nama, ikon: j.ikon }; }),
-    status: CONFIG.STATUS,
-    data: list
+    staf: { nama: staf.nama, lingkup: lingkup, label: lingkup.length ? labelLingkup_(lingkup) : 'Dosen' },
+    jenis: jenis.map(function (j) { return { kode: j.kode, nama: j.nama, ikon: j.ikon }; }),
+    status: status,
+    data: list,
+    daftarDosen: dosen,
+    komplainSaya: komplainDosen_(staf)
   };
 }
 
 function ubahStatus_(staf, lingkup, req) {
   var status = String(req.status || '');
-  if (CONFIG.STATUS.indexOf(status) < 0) return { ok: false, pesan: 'Status tidak valid.' };
   var catatan = String(req.catatan || '').trim().slice(0, 500);
   if (/^[=+\-@]/.test(catatan)) catatan = "'" + catatan;
 
@@ -498,6 +665,7 @@ function ubahStatus_(staf, lingkup, req) {
     var o = semuaBaris_().filter(function (x) { return String(x['No. Registrasi']) === String(req.no); })[0];
     if (!o) return { ok: false, pesan: 'Permohonan tidak ditemukan.' };
     if (!dalamLingkup_(lingkup, o)) return { ok: false, pesan: 'Permohonan ini di luar wewenang Anda.' };
+    if ((o._j.status || CONFIG.STATUS).indexOf(status) < 0) return { ok: false, pesan: 'Status tidak valid.' };
     var h = o._h, sh = o._sh;
     var jejak = Utilities.formatDate(new Date(), CONFIG.ZONA, 'dd/MM/yyyy HH:mm') + ' · ' + (staf.nama || staf.id);
     sh.getRange(o._row, h.indexOf('Status') + 1).setValue(status);
@@ -529,7 +697,7 @@ function teruskan_(staf, lingkup, req) {
     var o = semuaBaris_().filter(function (x) { return String(x['No. Registrasi']) === String(req.no); })[0];
     if (!o) return { ok: false, pesan: 'Permohonan tidak ditemukan.' };
     if (!dalamLingkup_(lingkup, o)) return { ok: false, pesan: 'Permohonan ini di luar wewenang Anda.' };
-    if (o._j.surat || o._j.kolektif) return { ok: false, pesan: 'Jenis ini diproses lewat Srikandi.' };
+    if (tanpaWa_(o._j)) return { ok: false, pesan: 'Jenis ini diproses lewat Srikandi.' };
     var h = o._h, sh = o._sh, sekarang = new Date();
     var tgl = Utilities.formatDate(sekarang, CONFIG.ZONA, 'dd/MM/yyyy');
     var jejak = Utilities.formatDate(sekarang, CONFIG.ZONA, 'dd/MM/yyyy HH:mm') + ' · ' + (staf.nama || staf.id) + ' · diteruskan ke Direktorat';
@@ -568,9 +736,9 @@ function usulkan_(staf, lingkup, req) {
       if (!o._j.kolektif) return { ok: false, pesan: o['No. Registrasi'] + ' bukan permohonan pengembalian.' };
       if (!dalamLingkup_(lingkup, o)) return { ok: false, pesan: o['No. Registrasi'] + ' di luar wewenang Anda.' };
       if (o['No. Usulan']) return { ok: false, pesan: o['Nama'] + ' sudah masuk usulan ' + o['No. Usulan'] + '.' };
-      if (String(o['Status'] || 'Diajukan') === 'Ditolak') return { ok: false, pesan: o['Nama'] + ' berstatus Ditolak.' };
-      var k = kelompokProdi_(o['Prodi']) + '|' + nilaiSel_(o['Jalur']);
-      if (kunci && k !== kunci) return { ok: false, pesan: 'Satu usulan hanya untuk satu prodi dan satu jalur.' };
+      if (String(o['Status'] || 'Diajukan') !== 'Diajukan') return { ok: false, pesan: o['Nama'] + ' berstatus ' + o['Status'] + ' (sudah diproses).' };
+      var k = o._j.kode === 'KMB' ? 'KMB|' + kelompokProdi_(o['Prodi']) + '|' + nilaiSel_(o['Jalur']) : o._j.kode;
+      if (kunci && k !== kunci) return { ok: false, pesan: o._j.kode === 'KMB' || kunci.indexOf('KMB') === 0 ? 'Satu usulan hanya untuk satu jenis, satu prodi, dan satu jalur.' : 'Satu usulan hanya untuk satu jenis permohonan.' };
       kunci = k;
     }
     var now = new Date();
@@ -581,7 +749,7 @@ function usulkan_(staf, lingkup, req) {
     });
     var noUsulan = prefix + ('0' + (max + 1)).slice(-2);
     var tgl = Utilities.formatDate(now, CONFIG.ZONA, 'dd/MM/yyyy');
-    var catatan = 'Masuk usulan Ketua Jurusan ke Direktur (' + noUsulan + ', ' + tgl + '). Surat pengembalian sedang diproses.';
+    var catatan = String(pilih[0]._j.pesanUsulan || 'Masuk usulan kolektif ({no}, {tgl}).').replace('{no}', noUsulan).replace('{tgl}', tgl);
     var jejak = Utilities.formatDate(now, CONFIG.ZONA, 'dd/MM/yyyy HH:mm') + ' · ' + (staf.nama || staf.id) + ' · ' + noUsulan;
     pilih.forEach(function (o) { tulis_(o, { 'No. Usulan': noUsulan, 'Status': 'Diproses', 'Catatan Admin': catatan, 'Diperbarui': jejak }); });
     return { ok: true, noUsulan: noUsulan, status: 'Diproses', catatan: catatan, diperbarui: jejak };
@@ -603,12 +771,191 @@ function aturUsulan_(staf, lingkup, req) {
     var jejak = Utilities.formatDate(now, CONFIG.ZONA, 'dd/MM/yyyy HH:mm') + ' · ' + (staf.nama || staf.id);
     var ubah;
     if (req.aksiUsulan === 'selesai') {
-      ubah = { 'Status': 'Selesai', 'Catatan Admin': 'Surat pengembalian sudah terbit. Silakan unduh di aplikasi Cari Surat.', 'Diperbarui': jejak + ' · selesai' };
+      ubah = { 'Status': 'Selesai', 'Catatan Admin': anggota[0]._j.pesanSelesai || 'Surat sudah terbit.', 'Diperbarui': jejak + ' · selesai' };
     } else if (req.aksiUsulan === 'batal') {
       ubah = { 'No. Usulan': '', 'Status': 'Diajukan', 'Catatan Admin': '', 'Diperbarui': jejak + ' · batal ' + noUsulan };
     } else return { ok: false, pesan: 'Aksi tidak dikenal.' };
     anggota.forEach(function (o) { tulis_(o, ubah); });
     return { ok: true, jumlah: anggota.length, ubah: ubah };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ===================== KOMPLAIN NILAI (jalur Kaprodi) ===================== */
+/** "Tepat waktu" atau "LEWAT n hari" dihitung dari tanggal nilai diumumkan (akhir hari itu + 3x24 jam). */
+function labelBatas_(tglIso, waktu) {
+  var batas = new Date(tglIso + 'T23:59:59+08:00').getTime() + CONFIG.BATAS_KOMPLAIN_JAM * 3600 * 1000;
+  if (waktu.getTime() <= batas) return 'Tepat waktu';
+  return 'LEWAT ' + Math.ceil((waktu.getTime() - batas) / 86400000) + ' hari';
+}
+
+/**
+ * Daftar dosen dari sheet Staf portal Gizi-Link (kolom ID & Nama).
+ * Bila sheet Staf punya kolom "Dosen", baris berisi TIDAK tidak ikut (mis. PLP/admin).
+ * Butuh Properti Skrip PORTAL_SHEET_ID = ID Google Sheet portal (bagian URL di antara /d/ dan /edit).
+ */
+function daftarDosen_() {
+  var cache = CacheService.getScriptCache(), kunci = 'daftar_dosen_v1', ada = cache.get(kunci);
+  if (ada) return JSON.parse(ada);
+  var id = PropertiesService.getScriptProperties().getProperty('PORTAL_SHEET_ID');
+  if (!id) throw new Error('Properti Skrip PORTAL_SHEET_ID belum diisi.');
+  var sh = SpreadsheetApp.openById(String(id).trim()).getSheetByName('Staf');
+  if (!sh || sh.getLastRow() < 2) return [];
+  var data = sh.getDataRange().getDisplayValues();
+  var head = data[0].map(function (x) { return String(x).trim().toLowerCase(); });
+  var cari = function (pred) { for (var k = 0; k < head.length; k++) if (pred(head[k])) return k; return -1; };
+  var iId = cari(function (x) { return x === 'id' || x.indexOf('nip') >= 0 || x.indexOf('id') === 0; });
+  var iNama = cari(function (x) { return x.indexOf('nama') === 0; });
+  var iDosen = cari(function (x) { return x === 'dosen'; });
+  var list = [];
+  for (var r = 1; r < data.length; r++) {
+    var nama = String(data[r][iNama] || '').trim(), nip = String(data[r][iId] || '').trim().replace(/^'/, '');
+    if (!nama || !nip) continue;
+    if (iDosen >= 0 && String(data[r][iDosen]).trim().toUpperCase() === 'TIDAK') continue;
+    list.push({ id: nip, nama: nama });
+  }
+  list.sort(function (a, b) { return a.nama.localeCompare(b.nama, 'id'); });
+  cache.put(kunci, JSON.stringify(list), 600);
+  return list;
+}
+
+function cariDosen_(nama) {
+  var n = String(nama || '').trim().toLowerCase();
+  return daftarDosen_().filter(function (d) { return d.nama.toLowerCase() === n; })[0] || null;
+}
+
+function normIdStaf_(v) {
+  return String(v || '').replace(/['\s]/g, '').toLowerCase();
+}
+
+/** Komplain yang sudah dikirim Kaprodi ke dosen ini (kotak masuk dosen). */
+function komplainDosen_(staf) {
+  var saya = normIdStaf_(staf.id);
+  return semuaBaris_().filter(function (o) {
+    return o._j.komplain && normIdStaf_(o['ID Dosen']) === saya && String(o['Status'] || 'Diajukan') !== 'Diajukan' && o['Dikirim ke Dosen'];
+  }).map(function (o) {
+    var j = o._j, isi = {};
+    j.field.forEach(function (f) { isi[f.id] = nilaiSel_(o[f.label]); });
+    var st = String(o['Status'] || '');
+    return {
+      no: String(o['No. Registrasi']), waktu: fmtWaktu_(o['Waktu Pengajuan']),
+      nama: String(o['Nama'] || ''), nim: String(o['NIM'] || ''), prodi: String(o['Prodi'] || ''), kelas: String(o['Kelas'] || ''),
+      status: st,
+      rincian: j.field.filter(function (f) { return f.id !== 'no_hp' && f.id !== 'dosen'; })
+        .map(function (f) { return { label: f.label, nilai: nilaiTampil_(f, isi[f.id]), link: f.id === 'bukti' && /^https?:\/\//.test(isi[f.id]) }; }),
+      catatanDosen: String(o['Catatan untuk Dosen'] || ''), dikirim: String(o['Dikirim ke Dosen'] || ''),
+      hasil: String(o['Hasil Tanggapan Dosen'] || ''), nilaiBaru: nilaiSel_(o['Nilai Baru']),
+      penjelasan: String(o['Penjelasan Dosen'] || ''), ditanggapi: String(o['Ditanggapi Dosen'] || ''),
+      keputusan: st === 'Selesai' || st === 'Ditolak' ? String(o['Catatan Admin'] || '') : ''
+    };
+  }).sort(function (a, b) { return a.waktu < b.waktu ? 1 : -1; });
+}
+
+function hitungDosen_(staf) {
+  try {
+    return komplainDosen_(staf).filter(function (d) { return d.status === 'Dikirim ke Dosen'; }).length;
+  } catch (e) { return 0; }
+}
+
+function bersih_(v, maks) {
+  v = String(v == null ? '' : v).trim().slice(0, maks || 500);
+  return /^[=+\-@]/.test(v) ? "'" + v : v;
+}
+
+/** Kaprodi/admin prodi: kirim komplain ke dosen pengampu (boleh ganti dosen / kirim ulang). */
+function kirimDosen_(staf, lingkup, req) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var o = semuaBaris_().filter(function (x) { return String(x['No. Registrasi']) === String(req.no); })[0];
+    if (!o || !o._j.komplain) return { ok: false, pesan: 'Komplain tidak ditemukan.' };
+    if (!dalamLingkup_(lingkup, o)) return { ok: false, pesan: 'Komplain ini di luar wewenang Anda.' };
+    var st = String(o['Status'] || 'Diajukan');
+    if (st === 'Selesai' || st === 'Ditolak') return { ok: false, pesan: 'Komplain ini sudah diputuskan (' + st + ').' };
+    var dosen = cariDosen_(req.dosen);
+    if (!dosen) return { ok: false, pesan: 'Pilih dosen pengampu dari daftar.' };
+    var now = new Date();
+    var tgl = Utilities.formatDate(now, CONFIG.ZONA, 'dd/MM/yyyy');
+    var jejak = Utilities.formatDate(now, CONFIG.ZONA, 'dd/MM/yyyy HH:mm') + ' · ' + (staf.nama || staf.id);
+    var gantiDosen = normIdStaf_(o['ID Dosen']) !== normIdStaf_(dosen.id);
+    var ubah = {
+      'ID Dosen': "'" + dosen.id, 'Dosen pengampu': dosen.nama,
+      'Catatan untuk Dosen': bersih_(req.catatanDosen, 500),
+      'Dikirim ke Dosen': jejak + ' → ' + dosen.nama,
+      'Status': 'Dikirim ke Dosen',
+      'Catatan Admin': 'Komplain sedang dimintakan tanggapan dosen pengampu (' + tgl + ').',
+      'Diperbarui': jejak + ' · dikirim ke dosen'
+    };
+    if (gantiDosen || st === 'Diajukan') {
+      ubah['Hasil Tanggapan Dosen'] = ''; ubah['Nilai Baru'] = ''; ubah['Penjelasan Dosen'] = ''; ubah['Ditanggapi Dosen'] = '';
+    }
+    tulis_(o, ubah);
+    return { ok: true, status: ubah['Status'], catatan: ubah['Catatan Admin'], diperbarui: ubah['Diperbarui'],
+      dikirim: ubah['Dikirim ke Dosen'], dosen: dosen.nama, catatanDosen: String(ubah['Catatan untuk Dosen']).replace(/^'/, ''),
+      reset: !!(gantiDosen || st === 'Diajukan') };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Dosen pengampu mengirim tanggapan ke Kaprodi. */
+function tanggapi_(staf, req) {
+  var hasil = String(req.hasil || '');
+  if (['Nilai diubah', 'Nilai tetap'].indexOf(hasil) < 0) return { ok: false, pesan: 'Pilih hasil tanggapan.' };
+  var nilaiBaru = bersih_(req.nilaiBaru, 50), penjelasan = bersih_(req.penjelasan, 1000);
+  if (hasil === 'Nilai diubah' && !nilaiBaru) return { ok: false, pesan: 'Isi nilai setelah dikoreksi.' };
+  if (!penjelasan) return { ok: false, pesan: 'Isi penjelasan untuk Kaprodi.' };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var o = semuaBaris_().filter(function (x) { return String(x['No. Registrasi']) === String(req.no); })[0];
+    if (!o || !o._j.komplain) return { ok: false, pesan: 'Komplain tidak ditemukan.' };
+    if (normIdStaf_(o['ID Dosen']) !== normIdStaf_(staf.id)) return { ok: false, pesan: 'Komplain ini tidak ditujukan kepada Anda.' };
+    var st = String(o['Status'] || '');
+    if (st === 'Diajukan' || !o['Dikirim ke Dosen']) return { ok: false, pesan: 'Komplain ini belum dikirim Kaprodi kepada Anda.' };
+    if (st !== 'Dikirim ke Dosen' && st !== 'Ditanggapi Dosen') return { ok: false, pesan: 'Komplain ini sudah diputuskan Kaprodi (' + st + ').' };
+    var jejak = Utilities.formatDate(new Date(), CONFIG.ZONA, 'dd/MM/yyyy HH:mm') + ' · ' + (staf.nama || staf.id);
+    var ubah = {
+      'Hasil Tanggapan Dosen': hasil, 'Nilai Baru': hasil === 'Nilai diubah' ? nilaiBaru : '',
+      'Penjelasan Dosen': penjelasan, 'Ditanggapi Dosen': jejak,
+      'Status': 'Ditanggapi Dosen',
+      'Catatan Admin': 'Dosen pengampu sudah memberi tanggapan. Menunggu keputusan Kaprodi.',
+      'Diperbarui': jejak + ' · tanggapan dosen'
+    };
+    tulis_(o, ubah);
+    return { ok: true, status: ubah['Status'], hasil: hasil, nilaiBaru: String(ubah['Nilai Baru']).replace(/^'/, ''),
+      penjelasan: penjelasan.replace(/^'/, ''), ditanggapi: jejak };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * SEKALI JALAN (23/10/2026): permohonan Ket. Tidak Menerima Beasiswa yang sudah masuk usulan ke Direktur
+ * tetapi belum Selesai dialihkan ke jalur baru (Surat Keterangan dari Jurusan).
+ * No. Usulan dikosongkan, catatan mahasiswa diganti. Permohonan berstatus Selesai/Ditolak tidak diubah.
+ */
+function alihkanBeasiswaKeJurusan() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var jejak = Utilities.formatDate(new Date(), CONFIG.ZONA, 'dd/MM/yyyy HH:mm') + ' · dialihkan ke Surat Keterangan Jurusan';
+    var n = 0;
+    semuaBaris_().forEach(function (o) {
+      if (o._j.kode !== 'BSW') return;
+      var st = String(o['Status'] || 'Diajukan');
+      if (st === 'Selesai' || st === 'Ditolak') return;
+      if (!o['No. Usulan'] && st === 'Diajukan') return;
+      tulis_(o, {
+        'No. Usulan': '', 'Status': 'Diproses',
+        'Catatan Admin': 'Surat keterangan diterbitkan langsung oleh Jurusan Gizi (tidak lagi melalui Direktorat).',
+        'Diperbarui': jejak + (o['No. Usulan'] ? ' (dari ' + o['No. Usulan'] + ')' : '')
+      });
+      n++;
+    });
+    Logger.log(n + ' permohonan beasiswa dialihkan ke jalur Surat Keterangan Jurusan.');
+    return n;
   } finally {
     lock.releaseLock();
   }
@@ -623,7 +970,10 @@ function kelompokProdi_(prodi) {
 function tulis_(o, nilai) {
   Object.keys(nilai).forEach(function (kol) {
     var k = o._h.indexOf(kol);
-    if (k >= 0) o._sh.getRange(o._row, k + 1).setValue(nilai[kol]);
+    if (k < 0) return;
+    var sel = o._sh.getRange(o._row, k + 1);
+    if (kol === 'Nilai Baru' || kol === 'ID Dosen') sel.setNumberFormat('@');
+    sel.setValue(nilai[kol]);
   });
 }
 
@@ -718,6 +1068,10 @@ function pesanWa_(j, mhs, isi, no, now, staf) {
   ];
   j.field.forEach(function (f) {
     if (f.id === 'no_hp') return;
+    if (f.tipe === 'berkas') {
+      baris.push('Lampiran : ' + (f.bagian || []).map(function (b) { return b.label; }).join(', ') + ' (tersimpan di arsip jurusan)');
+      return;
+    }
     baris.push(f.label + ' : ' + nilaiTampil_(f, isi[f.id]));
   });
   baris.push('No. HP/WA : ' + (isi.no_hp || '-'));
@@ -727,6 +1081,56 @@ function pesanWa_(j, mhs, isi, no, now, staf) {
     '_Dikirim melalui Gizi-Link – Jurusan Gizi Poltekkes Kemenkes Makassar_');
   return baris.join('\n');
 }
+
+/* ===================== BERKAS LAMPIRAN (Drive) ===================== */
+/** Jenis yang tidak memakai tombol WA Direktorat: surat jurusan (Srikandi), usulan kolektif & komplain nilai. */
+function tanpaWa_(j) {
+  return !!j.kolektif || !!j.komplain || (!!j.surat && !j.waDirektorat);
+}
+
+/**
+ * Folder "Lampiran Layanan Permohonan" di samping Google Sheet ini (dibuat otomatis).
+ * Boleh diganti: isi Properti Skrip FOLDER_LAMPIRAN dengan ID folder lain.
+ */
+function folderLampiran_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('FOLDER_LAMPIRAN');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) { /* folder dihapus → buat lagi */ } }
+  var file = DriveApp.getFileById(SpreadsheetApp.getActive().getId());
+  var induk = file.getParents().hasNext() ? file.getParents().next() : DriveApp.getRootFolder();
+  var nama = 'Lampiran Layanan Permohonan';
+  var ada = induk.getFoldersByName(nama);
+  var folder = ada.hasNext() ? ada.next() : induk.createFolder(nama);
+  props.setProperty('FOLDER_LAMPIRAN', folder.getId());
+  return folder;
+}
+
+/** Simpan PDF (base64) ke folder lampiran. Berkas tetap privat (tidak dibagikan ke publik). */
+function simpanBerkas_(b64, namaFile) {
+  var bytes;
+  try { bytes = Utilities.base64Decode(String(b64)); } catch (e) { return { ok: false, pesan: 'Berkas rusak. Coba unggah ulang.' }; }
+  if (bytes.length > 15 * 1024 * 1024) return { ok: false, pesan: 'Berkas terlalu besar (maks. 15 MB).' };
+  var kepala = Utilities.newBlob(bytes.slice(0, 5)).getDataAsString();
+  if (kepala !== '%PDF-') return { ok: false, pesan: 'Berkas harus berupa PDF.' };
+  var nama = String(namaFile).replace(/[\\\/:*?"<>|]/g, '-');
+  var f = folderLampiran_().createFile(Utilities.newBlob(bytes, 'application/pdf', nama));
+  return { ok: true, url: f.getUrl() };
+}
+
+/** Kaprodi/admin mengambil lampiran PDF sebuah permohonan (dicek sesuai wewenangnya). */
+function ambilBerkas_(staf, lingkup, req) {
+  var o = semuaBaris_().filter(function (x) { return String(x['No. Registrasi']) === String(req.no); })[0];
+  if (!o) return { ok: false, pesan: 'Permohonan tidak ditemukan.' };
+  if (!dalamLingkup_(lingkup, o)) return { ok: false, pesan: 'Permohonan ini di luar wewenang Anda.' };
+  var f = o._j.field.filter(function (x) { return x.tipe === 'berkas'; })[0];
+  var url = f ? String(o[f.label] || '') : '';
+  var m = url.match(/[-\w]{25,}/);
+  if (!m) return { ok: false, pesan: 'Permohonan ini tidak memiliki lampiran.' };
+  var file;
+  try { file = DriveApp.getFileById(m[0]); } catch (e) { return { ok: false, pesan: 'Berkas lampiran tidak ditemukan di Drive (mungkin terhapus).' }; }
+  return { ok: true, nama: file.getName(), data: Utilities.base64Encode(file.getBlob().getBytes()) };
+}
+
 
 /* ===================== UTILITAS ===================== */
 function pengaturan_() {
