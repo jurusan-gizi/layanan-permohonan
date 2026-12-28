@@ -369,7 +369,7 @@
 
   /* ---------- Unggah berkas (beberapa kotak → digabung jadi satu PDF) ---------- */
   const MAKS_BERKAS_MB = 10;    // per berkas yang dipilih
-  const MAKS_PDF_MB = 12;       // PDF gabungan yang dikirim ke server
+  const MAKS_PDF_MB = 6;        // PDF gabungan yang dikirim ke server (Apps Script kurang andal untuk kiriman besar)
 
   function htmlBerkas(f) {
     return `<fieldset class="grup-berkas" id="f-${esc(f.id)}" tabindex="-1">
@@ -439,13 +439,13 @@
         i.onerror = () => gagal(new Error(`${label}: gambar tidak dapat dibuka. Gunakan format JPG atau PNG.`));
         i.src = url;
       });
-      const maks = 1800, s = Math.min(1, maks / Math.max(img.naturalWidth, img.naturalHeight));
+      const maks = 1600, s = Math.min(1, maks / Math.max(img.naturalWidth, img.naturalHeight));
       const c = document.createElement('canvas');
       c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
       const g = c.getContext('2d');
       g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
       g.drawImage(img, 0, 0, c.width, c.height);
-      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.75));
       return new Uint8Array(await blob.arrayBuffer());
     } finally {
       URL.revokeObjectURL(url);
@@ -510,6 +510,13 @@
       if (!res.ok) {
         if (res.kode === 'AUTH') { SSO.keluar(false); return tampilMasuk('Sesi berakhir, silakan masuk lagi.'); }
         return pesanForm(res.pesan || 'Gagal menyimpan.');
+      }
+      // Pengajuan dianggap tersimpan HANYA bila server mengembalikan nomor registrasi.
+      // (Jawaban "ok" tanpa nomor = kiriman tidak sampai ke fungsi penyimpan, mis. terbaca sebagai GET.)
+      if (!res.no) {
+        return pesanForm('Permohonan BELUM tersimpan: kiriman tidak sampai ke server. '
+          + (kirimBerkas.length ? 'Coba lagi dengan berkas yang lebih kecil (foto biasa, bukan scan beresolusi tinggi), ' : 'Coba lagi, ')
+          + 'atau gunakan browser lain (Chrome) dalam keadaan tidak login akun Google lain. Bila tetap gagal, hubungi admin prodi.');
       }
       sukses(l, res);
     } catch (e) {
