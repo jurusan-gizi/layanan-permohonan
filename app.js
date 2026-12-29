@@ -132,8 +132,8 @@
           <input id="adm-${esc(f.id)}" ${f.tipe === 'tanggal' ? 'type="date"' : ''} value="${esc(d.adminIsi[f.id] || '')}">`).join('')}
         <p id="pesan-form" class="pesan" role="alert" hidden></p>
         ${d.surat && (!d.noUsulan || d.kode === 'BSW') ? `<button type="button" class="btn wa" id="btn-docx" style="background:#1d4ed8;margin-top:18px">📄 ${d.kode === 'BSW' ? 'Unduh Surat Keterangan (.docx) untuk Srikandi' : d.kode === 'UKT' ? 'Unduh Nota Dinas + Lampiran untuk Srikandi' : 'Unduh draf surat (.docx) untuk Srikandi'}</button>
-          <p class="bantu-field">${d.kode === 'UKT' ? 'Terunduh 2 berkas: nota dinas Kajur ke Direktur (.docx) dan lampiran PDF (surat permohonan orang tua/wali, KK, SKTM). ' : ''}Nomor, tanggal, tanda tangan & nama penandatangan sengaja dikosongkan (diisi Srikandi). Status otomatis menjadi <b>Diproses</b>.</p>` : ''}
-        ${d.berkas ? `<button type="button" class="btn sekunder" id="btn-berkas">📎 Lihat / unduh lampiran PDF saja</button>` : ''}
+          <p class="bantu-field">${d.kode === 'UKT' ? 'Menyiapkan 2 berkas: nota dinas Kajur ke Direktur (.docx) dan lampiran PDF (surat permohonan orang tua/wali, KK, SKTM). Setelah siap, klik tautan unduh yang muncul di bawah. ' : ''}Nomor, tanggal, tanda tangan & nama penandatangan sengaja dikosongkan (diisi Srikandi). Status otomatis menjadi <b>Diproses</b>.</p>` : ''}
+        ${d.berkas ? `<button type="button" class="btn sekunder" id="btn-berkas">📎 Siapkan lampiran PDF saja</button>` : ''}
         ${d.kolektif ? `<p class="langkah" style="margin-top:16px">${d.noUsulan
             ? `📑 Sudah masuk usulan <b>${esc(d.noUsulan)}</b>. Kelola (unduh ulang, tandai selesai) di menu <b>Usulan Kolektif</b>.`
             : d.kode === 'BSW'
@@ -1177,17 +1177,19 @@
       const doc = new window.docxtemplater(zip, { paragraphLoop: true, linebreaks: true, delimiters: { start: '[[', end: ']]' }, nullGetter: () => '' });
       doc.render(dataSurat(d, adm));
       const blob = doc.getZip().generate({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      const namaDocx = `${d.no} ${d.jenis} - ${d.nama}.docx`.replace(/[\\/:*?"<>|]/g, '-');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `${d.no} ${d.jenis} - ${d.nama}.docx`.replace(/[\\/:*?"<>|]/g, '-');
+      a.download = namaDocx;
       document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      // Tautan cadangan: bila browser menahan unduhan otomatis, admin cukup klik tautan ini
+      siapUnduh(blob, namaDocx, d.kode === 'UKT' ? '📄 Nota Dinas (.docx)' : '📄 Draf surat (.docx)', btn);
 
-      // Relaksasi UKT: lampiran PDF ikut terunduh bersama nota dinas
+      // Relaksasi UKT: lampiran PDF disiapkan sebagai tautan (diklik sendiri → tidak diblokir browser)
       if (d.berkas) {
         btn.innerHTML = '<span class="putar kecil"></span> Mengambil lampiran…';
-        try { await unduhLampiran(d); }
-        catch (e) { pesanForm('Nota dinas terunduh, tetapi lampiran gagal: ' + (e.message || e) + ' Coba tombol "Lihat / unduh lampiran PDF saja".'); }
+        try { await unduhLampiran(d, btn); }
+        catch (e) { pesanForm('Nota dinas siap, tetapi lampiran gagal diambil: ' + (e.message || e) + ' Coba tombol "Lihat / unduh lampiran PDF saja".'); }
       }
 
       // Simpan isian admin + tandai Diproses (bila masih Diajukan)
@@ -1208,7 +1210,7 @@
   }
 
   /** Ambil lampiran PDF (tersimpan privat di Drive jurusan) lewat server, lalu unduh. */
-  async function unduhLampiran(d) {
+  async function unduhLampiran(d, dekat) {
     const res = await api({ aksi: 'berkas', token: sesi.token, no: d.no }, 90000);
     if (!res.ok) {
       if (res.kode === 'AUTH') { SSO.keluar(false); tampilMasuk('Sesi berakhir, silakan masuk lagi.'); }
@@ -1216,7 +1218,32 @@
     }
     const bin = atob(res.data), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    unduhBlob(new Blob([bytes], { type: 'application/pdf' }), res.nama || `${d.no} Lampiran - ${d.nama}.pdf`);
+    siapUnduh(new Blob([bytes], { type: 'application/pdf' }), res.nama || `${d.no} Lampiran - ${d.nama}.pdf`,
+      '📎 Lampiran PDF (surat ortu/wali, KK, SKTM)', dekat || document.getElementById('btn-berkas'));
+  }
+
+  /**
+   * Tampilkan tautan unduh yang diklik sendiri oleh admin. Unduhan yang dipicu otomatis setelah menunggu server
+   * sering diblokir browser (terutama di panel Gizi-Link); klik langsung pada tautan selalu diizinkan.
+   */
+  function siapUnduh(blob, namaFile, label, dekat) {
+    let kotak = document.getElementById('siap-unduh');
+    if (!kotak) {
+      kotak = document.createElement('div');
+      kotak.id = 'siap-unduh';
+      kotak.className = 'siap-unduh';
+      kotak.innerHTML = '<p><b>✓ Berkas siap.</b> Bila belum tersimpan otomatis, klik untuk mengunduh:</p>';
+      const acuan = document.getElementById('btn-berkas') || dekat;
+      if (acuan && acuan.parentNode) acuan.parentNode.insertBefore(kotak, acuan.nextSibling); else $isi.appendChild(kotak);
+    }
+    const nama = namaFile.replace(/[\\/:*?"<>|]/g, '-');
+    let a = Array.from(kotak.querySelectorAll('a')).find((x) => x.dataset.label === label);
+    if (!a) { a = document.createElement('a'); a.className = 'btn sekunder'; a.dataset.label = label; kotak.appendChild(a); }
+    else URL.revokeObjectURL(a.href);
+    a.href = URL.createObjectURL(blob);
+    a.download = nama;
+    a.textContent = label + ' — klik untuk unduh';
+    kotak.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   /* ===================== UTILITAS ===================== */
